@@ -1,0 +1,294 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && isValidId(userId)
+        && request.auth.uid == userId;
+    }
+
+    // Entity Validators
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'activeAccountId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'activeAccountId', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.activeAccountId)
+        && (!('email' in data) || (data.email is string && data.email.size() <= 256))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradingAccount(data, userId, accountId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'broker', 'server', 'accountNumber',
+          'balance', 'currency', 'type', 'leverage', 'logoType',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'broker', 'server', 'accountNumber',
+          'balance', 'currency', 'type', 'leverage', 'logoType', 'lastKnownLabel',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == accountId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.broker is string && data.broker.size() >= 1 && data.broker.size() <= 120
+        && data.server is string && data.server.size() >= 1 && data.server.size() <= 120
+        && data.accountNumber is string && data.accountNumber.size() >= 1 && data.accountNumber.size() <= 40
+        && (data.balance is int || data.balance is float)
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10
+        && data.type in ['real', 'demo']
+        && data.leverage is string && data.leverage.size() >= 1 && data.leverage.size() <= 20
+        && data.logoType in ['exness', 'metaquotes']
+        && (!('lastKnownLabel' in data) || (data.lastKnownLabel is string && data.lastKnownLabel.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradingPosition(data, userId, positionId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ticket', 'symbol', 'type', 'lots',
+          'openPrice', 'currentPrice', 'swap', 'commission', 'profit',
+          'openTime', 'accountId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ticket', 'symbol', 'type', 'lots',
+          'openPrice', 'currentPrice', 'sl', 'tp', 'swap', 'commission', 'profit',
+          'openTime', 'accountId', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == positionId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && (data.ticket is int || data.ticket is float)
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.type in ['buy', 'sell']
+        && (data.lots is int || data.lots is float)
+        && (data.openPrice is int || data.openPrice is float)
+        && (data.currentPrice is int || data.currentPrice is float)
+        && (!('sl' in data) || (data.sl is int || data.sl is float))
+        && (!('tp' in data) || (data.tp is int || data.tp is float))
+        && (data.swap is int || data.swap is float)
+        && (data.commission is int || data.commission is float)
+        && (data.profit is int || data.profit is float)
+        && data.openTime is string && data.openTime.size() >= 1 && data.openTime.size() <= 32
+        && isValidId(data.accountId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPendingOrder(data, userId, orderId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ticket', 'symbol', 'type', 'lots',
+          'targetPrice', 'currentPrice', 'createdAt', 'accountId',
+          'syncedCreatedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ticket', 'symbol', 'type', 'lots',
+          'targetPrice', 'currentPrice', 'sl', 'tp', 'createdAt', 'accountId',
+          'syncedCreatedAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == orderId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && (data.ticket is int || data.ticket is float)
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.type in ['buy_limit', 'sell_limit', 'buy_stop', 'sell_stop']
+        && (data.lots is int || data.lots is float)
+        && (data.targetPrice is int || data.targetPrice is float)
+        && (data.currentPrice is int || data.currentPrice is float)
+        && (!('sl' in data) || (data.sl is int || data.sl is float))
+        && (!('tp' in data) || (data.tp is int || data.tp is float))
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 32
+        && isValidId(data.accountId)
+        && data.syncedCreatedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryDeal(data, userId, dealId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'ticket', 'symbol', 'type', 'lots',
+          'openPrice', 'closePrice', 'swap', 'commission', 'profit',
+          'openTime', 'closeTime', 'accountId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'ticket', 'orderTicket', 'symbol', 'type', 'direction',
+          'lots', 'openPrice', 'closePrice', 'sl', 'tp', 'swap', 'commission',
+          'profit', 'openTime', 'closeTime', 'status', 'accountId', 'comment',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == dealId
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && (data.ticket is int || data.ticket is float)
+        && (!('orderTicket' in data) || (data.orderTicket is int || data.orderTicket is float))
+        && data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 32
+        && data.type in ['buy', 'sell', 'deposit']
+        && (!('direction' in data) || data.direction in ['in', 'out'])
+        && (data.lots is int || data.lots is float)
+        && (data.openPrice is int || data.openPrice is float)
+        && (data.closePrice is int || data.closePrice is float)
+        && (!('sl' in data) || (data.sl is int || data.sl is float))
+        && (!('tp' in data) || (data.tp is int || data.tp is float))
+        && (data.swap is int || data.swap is float)
+        && (data.commission is int || data.commission is float)
+        && (data.profit is int || data.profit is float)
+        && data.openTime is string && data.openTime.size() >= 1 && data.openTime.size() <= 32
+        && data.closeTime is string && data.closeTime.size() >= 1 && data.closeTime.size() <= 32
+        && (!('status' in data) || data.status in ['FILLED', 'CANCELED'])
+        && isValidId(data.accountId)
+        && (!('comment' in data) || (data.comment is string && data.comment.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // User Cloud Sync Root
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeAccountId', 'email', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId);
+
+      // Trading Accounts
+      match /accounts/{accountId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(accountId);
+        allow list: if isSignedIn()
+          && request.auth.token.email_verified == true
+          && request.auth.uid == userId
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(accountId)
+          && isValidTradingAccount(incoming(), userId, accountId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(accountId)
+          && isValidTradingAccount(incoming(), userId, accountId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'broker', 'server', 'accountNumber', 'balance',
+            'currency', 'type', 'leverage', 'logoType', 'lastKnownLabel', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(accountId);
+      }
+
+      // Open Positions
+      match /positions/{positionId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(positionId);
+        allow list: if isSignedIn()
+          && request.auth.token.email_verified == true
+          && request.auth.uid == userId
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(positionId)
+          && isValidTradingPosition(incoming(), userId, positionId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(positionId)
+          && isValidTradingPosition(incoming(), userId, positionId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sl', 'tp', 'currentPrice', 'profit', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(positionId);
+      }
+
+      // Pending Orders
+      match /pendingOrders/{orderId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(orderId);
+        allow list: if isSignedIn()
+          && request.auth.token.email_verified == true
+          && request.auth.uid == userId
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(orderId)
+          && isValidPendingOrder(incoming(), userId, orderId)
+          && incoming().syncedCreatedAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(orderId)
+          && isValidPendingOrder(incoming(), userId, orderId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().syncedCreatedAt == existing().syncedCreatedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'targetPrice', 'sl', 'tp', 'currentPrice', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedOwner(userId) && isValidId(orderId);
+      }
+
+      // History Deals (Closed Trades, Deposits, Withdrawals)
+      match /historyDeals/{dealId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(dealId);
+        allow list: if isSignedIn()
+          && request.auth.token.email_verified == true
+          && request.auth.uid == userId
+          && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(dealId)
+          && isValidHistoryDeal(incoming(), userId, dealId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(dealId)
+          && isValidHistoryDeal(incoming(), userId, dealId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['comment', 'updatedAt']);
+        allow delete: if isVerifiedOwner(userId) && isValidId(dealId);
+      }
+    }
+  }
+}
