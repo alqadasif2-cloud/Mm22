@@ -23,9 +23,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedOwner(userId) {
+    function isOwner(userId) {
       return isSignedIn()
-        && request.auth.token.email_verified == true
         && isValidId(userId)
         && request.auth.uid == userId;
     }
@@ -33,12 +32,13 @@ service cloud.firestore {
     // Entity Validators
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['ownerId', 'activeAccountId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'email', 'activeAccountId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'email', 'username', 'activeAccountId', 'createdAt', 'updatedAt'])
         && data.ownerId is string
         && data.ownerId == userId
         && data.ownerId == request.auth.uid
         && isValidId(data.activeAccountId)
         && (!('email' in data) || (data.email is string && data.email.size() <= 256))
+        && (!('username' in data) || (data.username is string && data.username.size() >= 3 && data.username.size() <= 64))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -177,33 +177,32 @@ service cloud.firestore {
 
     // User Cloud Sync Root
     match /users/{userId} {
-      allow get: if isVerifiedOwner(userId);
+      allow get: if isOwner(userId);
       allow list: if false;
-      allow create: if isVerifiedOwner(userId)
+      allow create: if isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedOwner(userId)
+      allow update: if isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['activeAccountId', 'email', 'updatedAt']);
-      allow delete: if isVerifiedOwner(userId);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeAccountId', 'email', 'username', 'updatedAt']);
+      allow delete: if isOwner(userId);
 
       // Trading Accounts
       match /accounts/{accountId} {
-        allow get: if isVerifiedOwner(userId) && isValidId(accountId);
+        allow get: if isOwner(userId) && isValidId(accountId);
         allow list: if isSignedIn()
-          && request.auth.token.email_verified == true
           && request.auth.uid == userId
           && existing().ownerId == request.auth.uid;
-        allow create: if isVerifiedOwner(userId)
+        allow create: if isOwner(userId)
           && isValidId(accountId)
           && isValidTradingAccount(incoming(), userId, accountId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
-        allow update: if isVerifiedOwner(userId)
+        allow update: if isOwner(userId)
           && isValidId(accountId)
           && isValidTradingAccount(incoming(), userId, accountId)
           && incoming().id == existing().id
@@ -214,22 +213,21 @@ service cloud.firestore {
             'name', 'broker', 'server', 'accountNumber', 'balance',
             'currency', 'type', 'leverage', 'logoType', 'lastKnownLabel', 'updatedAt'
           ]);
-        allow delete: if isVerifiedOwner(userId) && isValidId(accountId);
+        allow delete: if isOwner(userId) && isValidId(accountId);
       }
 
       // Open Positions
       match /positions/{positionId} {
-        allow get: if isVerifiedOwner(userId) && isValidId(positionId);
+        allow get: if isOwner(userId) && isValidId(positionId);
         allow list: if isSignedIn()
-          && request.auth.token.email_verified == true
           && request.auth.uid == userId
           && existing().ownerId == request.auth.uid;
-        allow create: if isVerifiedOwner(userId)
+        allow create: if isOwner(userId)
           && isValidId(positionId)
           && isValidTradingPosition(incoming(), userId, positionId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
-        allow update: if isVerifiedOwner(userId)
+        allow update: if isOwner(userId)
           && isValidId(positionId)
           && isValidTradingPosition(incoming(), userId, positionId)
           && incoming().id == existing().id
@@ -239,22 +237,21 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'sl', 'tp', 'currentPrice', 'profit', 'updatedAt'
           ]);
-        allow delete: if isVerifiedOwner(userId) && isValidId(positionId);
+        allow delete: if isOwner(userId) && isValidId(positionId);
       }
 
       // Pending Orders
       match /pendingOrders/{orderId} {
-        allow get: if isVerifiedOwner(userId) && isValidId(orderId);
+        allow get: if isOwner(userId) && isValidId(orderId);
         allow list: if isSignedIn()
-          && request.auth.token.email_verified == true
           && request.auth.uid == userId
           && existing().ownerId == request.auth.uid;
-        allow create: if isVerifiedOwner(userId)
+        allow create: if isOwner(userId)
           && isValidId(orderId)
           && isValidPendingOrder(incoming(), userId, orderId)
           && incoming().syncedCreatedAt == request.time
           && incoming().updatedAt == request.time;
-        allow update: if isVerifiedOwner(userId)
+        allow update: if isOwner(userId)
           && isValidId(orderId)
           && isValidPendingOrder(incoming(), userId, orderId)
           && incoming().id == existing().id
@@ -264,22 +261,21 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'targetPrice', 'sl', 'tp', 'currentPrice', 'updatedAt'
           ]);
-        allow delete: if isVerifiedOwner(userId) && isValidId(orderId);
+        allow delete: if isOwner(userId) && isValidId(orderId);
       }
 
       // History Deals (Closed Trades, Deposits, Withdrawals)
       match /historyDeals/{dealId} {
-        allow get: if isVerifiedOwner(userId) && isValidId(dealId);
+        allow get: if isOwner(userId) && isValidId(dealId);
         allow list: if isSignedIn()
-          && request.auth.token.email_verified == true
           && request.auth.uid == userId
           && existing().ownerId == request.auth.uid;
-        allow create: if isVerifiedOwner(userId)
+        allow create: if isOwner(userId)
           && isValidId(dealId)
           && isValidHistoryDeal(incoming(), userId, dealId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
-        allow update: if isVerifiedOwner(userId)
+        allow update: if isOwner(userId)
           && isValidId(dealId)
           && isValidHistoryDeal(incoming(), userId, dealId)
           && incoming().id == existing().id
@@ -287,7 +283,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['comment', 'updatedAt']);
-        allow delete: if isVerifiedOwner(userId) && isValidId(dealId);
+        allow delete: if isOwner(userId) && isValidId(dealId);
       }
     }
   }

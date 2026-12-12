@@ -1,5 +1,12 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -16,8 +23,41 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, handleFirestoreError, OperationType, sanitizeDocId } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType, sanitizeDocId } from '../firebase';
 import { Account, SymbolQuote, Candle, Position, PendingOrder, PendingOrderType, Deal, MessageItem, TabType, Timeframe } from '../types/mt5';
+
+function usernameToCloudEmail(rawUsername: string): string {
+  const normalized = rawUsername.trim().toLowerCase();
+  if (
+    /^[a-z0-9._-]{3,56}$/.test(normalized) &&
+    !normalized.includes('..') &&
+    !normalized.startsWith('.') &&
+    !normalized.endsWith('.')
+  ) {
+    return `u_${normalized}@mt5cloud.app`;
+  }
+  const bytes = new TextEncoder().encode(normalized);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  if (hex.length <= 58) {
+    return `x_${hex}@mt5cloud.app`;
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  let h3 = 0x243f6a88;
+  let h4 = 0xb7e15162;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (b + i), 0x85ebca6b) >>> 0;
+    h3 = Math.imul(h3 ^ (b * 31), 0xc2b2ae35) >>> 0;
+    h4 = Math.imul(h4 ^ (b ^ 0xa5), 0x27d4eb2f) >>> 0;
+  }
+  const digest = [h1, h2, h3, h4].map((v) => v.toString(16).padStart(8, '0')).join('');
+  return `h_${digest}@mt5cloud.app`;
+}
 
 interface TradingContextType {
   activeAccount: Account;
@@ -85,14 +125,17 @@ interface TradingContextType {
     dateStr: string;
     timeStr: string;
   }) => void;
-  addNewAccount: (account: Partial<Account>) => void;
+  addNewAccount: (account: Partial<Account> & { depositDate?: string; depositTime?: string }) => void;
   deleteAccount: (accountId: string) => void;
   isLiveConnected: boolean;
   cloudUser: User | null;
   authReady: boolean;
   cloudSyncStatus: 'idle' | 'syncing' | 'synced' | 'error';
   cloudAuthError: string | null;
-  signInWithCloudGoogle: () => Promise<void>;
+  cloudAuthBusy: boolean;
+  clearCloudAuthError: () => void;
+  registerWithUsernamePassword: (username: string, password: string) => Promise<boolean>;
+  signInWithUsernamePassword: (username: string, password: string) => Promise<boolean>;
   signOutCloud: () => Promise<void>;
 }
 
@@ -1038,7 +1081,9 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
   const [cloudAuthError, setCloudAuthError] = useState<string | null>(null);
+  const [cloudAuthBusy, setCloudAuthBusy] = useState<boolean>(false);
   const [cloudFatalError, setCloudFatalError] = useState<Error | null>(null);
+  const pendingUsernameRef = useRef<string | null>(null);
 
   if (cloudFatalError) {
     throw cloudFatalError;
@@ -1238,13 +1283,18 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
           // First sign-in: seed cloud database with user's current local accounts & history
           const batch = writeBatch(db);
           const seedActiveId = sanitizeDocId(activeAccountRef.current.id);
-          batch.set(userDocRef, {
+          const profilePayload: Record<string, unknown> = {
             ownerId: uid,
             email: (cloudUser.email || '').slice(0, 256),
             activeAccountId: seedActiveId,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          });
+          };
+          const cleanUsername = (cloudUser.displayName || pendingUsernameRef.current || '').trim();
+          if (cleanUsername.length >= 3) {
+            profilePayload.username = cleanUsername.slice(0, 64);
+          }
+          batch.set(userDocRef, profilePayload);
 
           accountsRef.current.slice(0, 50).forEach((acc) => {
             const docId = sanitizeDocId(acc.id);
@@ -1269,13 +1319,18 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
           await batch.commit();
         } else if (!profileSnap.exists()) {
           const firstAccId = sanitizeDocId(existingAccountsSnap.docs[0].id);
-          await setDoc(userDocRef, {
+          const profilePayload: Record<string, unknown> = {
             ownerId: uid,
             email: (cloudUser.email || '').slice(0, 256),
             activeAccountId: firstAccId,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          });
+          };
+          const cleanUsername = (cloudUser.displayName || pendingUsernameRef.current || '').trim();
+          if (cleanUsername.length >= 3) {
+            profilePayload.username = cleanUsername.slice(0, 64);
+          }
+          await setDoc(userDocRef, profilePayload);
         }
       } catch (error) {
         if (!cancelled) {
@@ -1499,24 +1554,109 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
     };
   }, [authReady, cloudUser, toAccountPayload, toPositionPayload, toPendingOrderPayload, toDealPayload]);
 
-  const signInWithCloudGoogle = useCallback(async () => {
+  const clearCloudAuthError = useCallback(() => {
     setCloudAuthError(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code?: string }).code) : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setCloudAuthError('تم إلغاء نافذة تسجيل الدخول.');
-      } else if (code === 'auth/popup-blocked') {
-        setCloudAuthError('قام المتصفح بحظر النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة والمحاولة مرة أخرى.');
-      } else {
-        setCloudAuthError('تعذر تسجيل الدخول عبر Google. حاول مرة أخرى.');
-      }
-    }
   }, []);
+
+  const registerWithUsernamePassword = useCallback(
+    async (username: string, password: string): Promise<boolean> => {
+      setCloudAuthError(null);
+      const cleanUsername = username.trim();
+      if (cleanUsername.length < 3 || cleanUsername.length > 64) {
+        setCloudAuthError('اسم المستخدم يجب أن يكون بين 3 و 64 حرفاً.');
+        return false;
+      }
+      if (password.length < 6) {
+        setCloudAuthError('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+        return false;
+      }
+      setCloudAuthBusy(true);
+      pendingUsernameRef.current = cleanUsername;
+      try {
+        const email = usernameToCloudEmail(cleanUsername);
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(cred.user, { displayName: cleanUsername });
+        return true;
+      } catch (error) {
+        pendingUsernameRef.current = null;
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: string }).code)
+            : '';
+        if (code === 'auth/email-already-in-use') {
+          setCloudAuthError('اسم المستخدم هذا مسجل بالفعل. يمكنك تسجيل الدخول به.');
+        } else if (code === 'auth/weak-password') {
+          setCloudAuthError('كلمة المرور ضعيفة، يجب أن تكون 6 أحرف على الأقل.');
+        } else if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+          setCloudAuthError(
+            'يرجى تفعيل موفر تسجيل الدخول (Email/Password) من إعدادات Authentication في Firebase Console أولاً.'
+          );
+        } else if (code === 'auth/network-request-failed') {
+          setCloudAuthError('تعذر الاتصال بالشبكة. تحقق من الإنترنت وحاول مرة أخرى.');
+        } else {
+          setCloudAuthError('تعذر إنشاء الحساب. حاول مرة أخرى.');
+        }
+        return false;
+      } finally {
+        setCloudAuthBusy(false);
+      }
+    },
+    []
+  );
+
+  const signInWithUsernamePassword = useCallback(
+    async (username: string, password: string): Promise<boolean> => {
+      setCloudAuthError(null);
+      const cleanUsername = username.trim();
+      if (cleanUsername.length < 3) {
+        setCloudAuthError('يرجى إدخال اسم المستخدم بشكل صحيح.');
+        return false;
+      }
+      if (!password) {
+        setCloudAuthError('يرجى إدخال كلمة المرور.');
+        return false;
+      }
+      setCloudAuthBusy(true);
+      pendingUsernameRef.current = cleanUsername;
+      try {
+        const email = usernameToCloudEmail(cleanUsername);
+        await signInWithEmailAndPassword(auth, email, password);
+        return true;
+      } catch (error) {
+        pendingUsernameRef.current = null;
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: string }).code)
+            : '';
+        if (
+          code === 'auth/invalid-credential' ||
+          code === 'auth/wrong-password' ||
+          code === 'auth/user-not-found' ||
+          code === 'auth/invalid-email'
+        ) {
+          setCloudAuthError('اسم المستخدم أو كلمة المرور غير صحيحة.');
+        } else if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+          setCloudAuthError(
+            'يرجى تفعيل موفر تسجيل الدخول (Email/Password) من إعدادات Authentication في Firebase Console أولاً.'
+          );
+        } else if (code === 'auth/too-many-requests') {
+          setCloudAuthError('محاولات تسجيل دخول كثيرة. انتظر قليلاً ثم حاول مرة أخرى.');
+        } else if (code === 'auth/network-request-failed') {
+          setCloudAuthError('تعذر الاتصال بالشبكة. تحقق من الإنترنت وحاول مرة أخرى.');
+        } else {
+          setCloudAuthError('تعذر تسجيل الدخول. حاول مرة أخرى.');
+        }
+        return false;
+      } finally {
+        setCloudAuthBusy(false);
+      }
+    },
+    []
+  );
 
   const signOutCloud = useCallback(async () => {
     setCloudAuthError(null);
+    pendingUsernameRef.current = null;
     try {
       await signOut(auth);
     } catch {
@@ -2216,11 +2356,24 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
     setOrderModalSymbol(null);
   };
 
-  const addNewAccount = (acc: Partial<Account>) => {
+  const addNewAccount = (acc: Partial<Account> & { depositDate?: string; depositTime?: string }) => {
     const isExness = acc.broker?.toLowerCase().includes('exness') || acc.logoType === 'exness';
     const initialBalance = acc.balance !== undefined && !isNaN(acc.balance) ? Number(acc.balance) : 1000;
     const now = new Date();
-    const timeFormatted = `${formatDateYMD(now)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    const rawDate = (acc.depositDate || '').trim();
+    const normalizedDate = rawDate ? rawDate.replace(/[-/]/g, '.') : formatDateYMD(now);
+
+    const rawTime = (acc.depositTime || '').trim();
+    let normalizedTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    if (rawTime) {
+      const timeParts = rawTime.split(':');
+      if (timeParts.length === 2) {
+        normalizedTime = `${timeParts[0].padStart(2, '0')}:${timeParts[1].padStart(2, '0')}:00`;
+      } else if (timeParts.length >= 3) {
+        normalizedTime = `${timeParts[0].padStart(2, '0')}:${timeParts[1].padStart(2, '0')}:${timeParts[2].slice(0, 2).padStart(2, '0')}`;
+      }
+    }
+    const timeFormatted = `${normalizedDate} ${normalizedTime}`;
 
     const newAcc: Account = {
       id: `acc-${Date.now()}`,
@@ -2548,7 +2701,10 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
         authReady,
         cloudSyncStatus,
         cloudAuthError,
-        signInWithCloudGoogle,
+        cloudAuthBusy,
+        clearCloudAuthError,
+        registerWithUsernamePassword,
+        signInWithUsernamePassword,
         signOutCloud,
       }}
     >

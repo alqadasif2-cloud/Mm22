@@ -1,6 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTrading } from '../../context/TradingContext';
 import { ExnessLogo, MetaQuotesLogo } from '../common/Logos';
+
+function getCurrentDateInput(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function getCurrentTimeInput(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+}
 
 export const AddAccountModal: React.FC = () => {
   const { addAccountModalOpen, setAddAccountModalOpen, addNewAccount } = useTrading();
@@ -10,8 +20,17 @@ export const AddAccountModal: React.FC = () => {
   const [accountType, setAccountType] = useState<'real' | 'demo'>('demo');
   const [server, setServer] = useState<string>('Exness-MT5Real35');
   const [deposit, setDeposit] = useState<string>('3000');
+  const [depositDate, setDepositDate] = useState<string>(() => getCurrentDateInput());
+  const [depositTime, setDepositTime] = useState<string>(() => getCurrentTimeInput());
   const [currency, setCurrency] = useState<string>('USD');
   const [leverage, setLeverage] = useState<string>('1:2000');
+
+  useEffect(() => {
+    if (addAccountModalOpen) {
+      setDepositDate(getCurrentDateInput());
+      setDepositTime(getCurrentTimeInput());
+    }
+  }, [addAccountModalOpen]);
 
   if (!addAccountModalOpen) return null;
 
@@ -23,15 +42,18 @@ export const AddAccountModal: React.FC = () => {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedDeposit = parseFloat(deposit);
     addNewAccount({
       name: accountName.trim() || 'Standard',
       broker: selectedBroker === 'exness' ? 'Exness Technologies Ltd' : 'MetaQuotes Ltd.',
       server,
       type: accountType,
-      balance: parseFloat(deposit) || 1000,
+      balance: !isNaN(parsedDeposit) && parsedDeposit >= 0 ? parsedDeposit : 1000,
       currency,
       leverage,
-      logoType: selectedBroker
+      logoType: selectedBroker,
+      depositDate,
+      depositTime,
     });
   };
 
@@ -46,6 +68,7 @@ export const AddAccountModal: React.FC = () => {
       >
         <div className="p-4 bg-[#101318] border-b border-[#222732] flex items-center justify-between">
           <button
+            type="button"
             onClick={() => setAddAccountModalOpen(false)}
             className="w-8 h-8 rounded-full bg-white/5 text-[#8e9aa8] hover:text-white cursor-pointer"
           >
@@ -125,9 +148,36 @@ export const AddAccountModal: React.FC = () => {
               <label className="text-[#8e9aa8] block mb-1">الرصيد الافتتاحي:</label>
               <input
                 type="number"
+                step="any"
+                min="0"
+                dir="ltr"
                 value={deposit}
                 onChange={(e) => setDeposit(e.target.value)}
-                className="w-full bg-[#0e1116] border border-[#282d38] rounded-xl px-3 py-2.5 text-white font-num outline-none"
+                className="w-full bg-[#0e1116] border border-[#282d38] focus:border-[#3897f0] rounded-xl px-3 py-2.5 text-white font-num outline-none transition-colors"
+              />
+            </div>
+            <div>
+              <label className="text-[#8e9aa8] block mb-1">تاريخ إضافة الرصيد:</label>
+              <input
+                type="date"
+                dir="ltr"
+                value={depositDate}
+                onChange={(e) => setDepositDate(e.target.value)}
+                className="w-full bg-[#0e1116] border border-[#282d38] focus:border-[#3897f0] rounded-xl px-3 py-2.5 text-white font-num outline-none transition-colors"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="text-[#8e9aa8] block mb-1">وقت إضافة الرصيد:</label>
+              <input
+                type="time"
+                step="1"
+                dir="ltr"
+                value={depositTime}
+                onChange={(e) => setDepositTime(e.target.value)}
+                className="w-full bg-[#0e1116] border border-[#282d38] focus:border-[#3897f0] rounded-xl px-3 py-2.5 text-white font-num outline-none transition-colors"
               />
             </div>
             <div>

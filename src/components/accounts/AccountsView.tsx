@@ -36,7 +36,10 @@ export const AccountsView: React.FC = () => {
     cloudUser,
     authReady,
     cloudAuthError,
-    signInWithCloudGoogle
+    cloudAuthBusy,
+    clearCloudAuthError,
+    registerWithUsernamePassword,
+    signInWithUsernamePassword,
   } = useTrading();
 
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
@@ -46,6 +49,12 @@ export const AccountsView: React.FC = () => {
   const [brokersModalOpen, setBrokersModalOpen] = useState<boolean>(false);
   const [loginAccount, setLoginAccount] = useState<Account | null>(null);
   const [loginBrokerServers, setLoginBrokerServers] = useState<string[] | undefined>(undefined);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authUsername, setAuthUsername] = useState<string>('');
+  const [authPassword, setAuthPassword] = useState<string>('');
+  const [authConfirmPassword, setAuthConfirmPassword] = useState<string>('');
+  const [showAuthPassword, setShowAuthPassword] = useState<boolean>(false);
+  const [localAuthError, setLocalAuthError] = useState<string | null>(null);
 
   const plusTimerRef = useRef<number | null>(null);
   const plusLongPressTriggeredRef = useRef<boolean>(false);
@@ -169,6 +178,32 @@ export const AccountsView: React.FC = () => {
   const handlePlusPointerCancel = () => {
     clearPlusTimer();
     plusPressingRef.current = false;
+  };
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalAuthError(null);
+    clearCloudAuthError();
+
+    const cleanUser = authUsername.trim();
+    if (cleanUser.length < 3) {
+      setLocalAuthError('اسم المستخدم يجب أن يكون 3 أحرف على الأقل.');
+      return;
+    }
+    if (authPassword.length < 6) {
+      setLocalAuthError('كلمة المرور يجب أن تكون 6 أحرف على الأقل.');
+      return;
+    }
+
+    if (authMode === 'register') {
+      if (authPassword !== authConfirmPassword) {
+        setLocalAuthError('كلمتا المرور غير متطابقتين.');
+        return;
+      }
+      await registerWithUsernamePassword(cleanUser, authPassword);
+    } else {
+      await signInWithUsernamePassword(cleanUser, authPassword);
+    }
   };
 
   return (
@@ -305,31 +340,133 @@ export const AccountsView: React.FC = () => {
 
       {/* Scrollable Accounts Body */}
       <div className="flex-1 overflow-y-auto px-3 pb-6 space-y-3.5">
-        {/* Cloud Sync Banner (visible only before signing in) */}
+        {/* Cloud Account Registration / Login Card (visible only before signing in) */}
         {authReady && !cloudUser && (
-          <div className="bg-[#161920] border border-[#262b35] rounded-2xl px-3.5 py-3 flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-right min-w-0">
-                <div className="text-[12.5px] font-bold text-white leading-tight">
-                  المزامنة السحابية بين الأجهزة
+          <div className="bg-[#161920] border border-[#262b35] rounded-2xl p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-right">
+                <div className="text-[13px] font-bold text-white leading-tight">
+                  {authMode === 'login' ? 'تسجيل الدخول السحابي' : 'إنشاء حساب سحابي جديد'}
                 </div>
                 <div className="text-[11px] text-[#8e959e] mt-0.5 leading-snug">
-                  سجّل الدخول بحساب Google لحفظ حساباتك واسترجاعها تلقائياً على أي هاتف آخر.
+                  احفظ حساباتك واسترجعها على أي هاتف آخر باستخدام اسم المستخدم وكلمة المرور.
                 </div>
               </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 bg-[#0e1116] p-1 rounded-xl border border-[#222732]">
               <button
                 type="button"
-                onClick={() => void signInWithCloudGoogle()}
-                className="px-3 py-2 rounded-xl bg-[#1976d2] hover:bg-[#1565c0] text-white text-[11.5px] font-bold shrink-0 cursor-pointer transition-colors"
+                onClick={() => {
+                  setAuthMode('login');
+                  setLocalAuthError(null);
+                  clearCloudAuthError();
+                }}
+                className={`py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  authMode === 'login'
+                    ? 'bg-[#1976d2] text-white'
+                    : 'text-[#8e959e] hover:text-white'
+                }`}
               >
-                دخول Google
+                تسجيل الدخول
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setLocalAuthError(null);
+                  clearCloudAuthError();
+                }}
+                className={`py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  authMode === 'register'
+                    ? 'bg-[#1976d2] text-white'
+                    : 'text-[#8e959e] hover:text-white'
+                }`}
+              >
+                إنشاء حساب
               </button>
             </div>
-            {cloudAuthError && (
-              <div className="text-[11px] text-[#ef5350] bg-[#ef5350]/10 border border-[#ef5350]/30 rounded-xl px-2.5 py-1.5">
-                {cloudAuthError}
+
+            <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-2.5 text-xs">
+              <div>
+                <label className="text-[#8e959e] block mb-1">اسم المستخدم:</label>
+                <input
+                  type="text"
+                  autoComplete="username"
+                  placeholder="أدخل اسم المستخدم"
+                  value={authUsername}
+                  onChange={(e) => {
+                    setAuthUsername(e.target.value);
+                    if (localAuthError) setLocalAuthError(null);
+                    if (cloudAuthError) clearCloudAuthError();
+                  }}
+                  className="w-full bg-[#0e1116] border border-[#282d38] focus:border-[#3897f0] rounded-xl px-3 py-2 text-white outline-none transition-colors"
+                />
               </div>
-            )}
+
+              <div>
+                <label className="text-[#8e959e] block mb-1">كلمة المرور:</label>
+                <div className="relative">
+                  <input
+                    type={showAuthPassword ? 'text' : 'password'}
+                    autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+                    placeholder="6 أحرف على الأقل"
+                    value={authPassword}
+                    onChange={(e) => {
+                      setAuthPassword(e.target.value);
+                      if (localAuthError) setLocalAuthError(null);
+                      if (cloudAuthError) clearCloudAuthError();
+                    }}
+                    className="w-full bg-[#0e1116] border border-[#282d38] focus:border-[#3897f0] rounded-xl pl-14 pr-3 py-2 text-white font-num outline-none transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthPassword((v) => !v)}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#3588e8] font-medium cursor-pointer"
+                  >
+                    {showAuthPassword ? 'إخفاء' : 'إظهار'}
+                  </button>
+                </div>
+              </div>
+
+              {authMode === 'register' && (
+                <div>
+                  <label className="text-[#8e959e] block mb-1">تأكيد كلمة المرور:</label>
+                  <input
+                    type={showAuthPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    placeholder="أعد كتابة كلمة المرور"
+                    value={authConfirmPassword}
+                    onChange={(e) => {
+                      setAuthConfirmPassword(e.target.value);
+                      if (localAuthError) setLocalAuthError(null);
+                      if (cloudAuthError) clearCloudAuthError();
+                    }}
+                    className="w-full bg-[#0e1116] border border-[#282d38] focus:border-[#3897f0] rounded-xl px-3 py-2 text-white font-num outline-none transition-colors"
+                  />
+                </div>
+              )}
+
+              {(localAuthError || cloudAuthError) && (
+                <div className="text-[11px] text-[#ef5350] bg-[#ef5350]/10 border border-[#ef5350]/30 rounded-xl px-2.5 py-2 leading-relaxed">
+                  {localAuthError || cloudAuthError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={cloudAuthBusy}
+                className="w-full py-2.5 rounded-xl bg-[#1976d2] hover:bg-[#1565c0] disabled:opacity-60 text-white text-xs font-bold cursor-pointer transition-colors"
+              >
+                {cloudAuthBusy
+                  ? authMode === 'register'
+                    ? 'جارٍ إنشاء الحساب...'
+                    : 'جارٍ تسجيل الدخول...'
+                  : authMode === 'register'
+                  ? 'إنشاء الحساب'
+                  : 'تسجيل الدخول'}
+              </button>
+            </form>
           </div>
         )}
 
