@@ -5,16 +5,19 @@ import { Deal } from '../../types/mt5';
 export const HistoryView: React.FC = () => {
   const { historyDeals, activeAccount, quotes, setIsDrawerOpen } = useTrading();
 
-  // Default to 'positions' (المراكز - on the left tab, matching Screenshot_20261115134235_5c7961b3.jpg)
+  const nowInitial = new Date();
+  const initialDateKey = `${nowInitial.getFullYear()}.${String(nowInitial.getMonth() + 1).padStart(2, '0')}.${String(nowInitial.getDate()).padStart(2, '0')}`;
+
+  // Default to 'positions' (المراكز - on the left tab) and 'today' filter period
   const [activeSubTab, setActiveSubTab] = useState<'deals' | 'orders' | 'positions'>('positions');
   const [calendarDropdownOpen, setCalendarDropdownOpen] = useState<boolean>(false);
   const [customCalendarOpen, setCustomCalendarOpen] = useState<boolean>(false);
-  const [filterPeriod, setFilterPeriod] = useState<'today' | 'week' | 'month' | '3months' | 'custom' | 'all'>('all');
+  const [filterPeriod, setFilterPeriod] = useState<'today' | 'week' | 'month' | '3months' | 'custom' | 'all'>('today');
 
   // Single-day custom calendar selection (YYYY.MM.DD)
-  const [customSelectedDate, setCustomSelectedDate] = useState<string>('2026.11.10');
-  const [calendarYear, setCalendarYear] = useState<number>(2026);
-  const [calendarMonth, setCalendarMonth] = useState<number>(10); // 0-indexed: 10 = November
+  const [customSelectedDate, setCustomSelectedDate] = useState<string>(initialDateKey);
+  const [calendarYear, setCalendarYear] = useState<number>(nowInitial.getFullYear());
+  const [calendarMonth, setCalendarMonth] = useState<number>(nowInitial.getMonth());
 
   const [symbolFilterOpen, setSymbolFilterOpen] = useState<boolean>(false);
   const [selectedSymbolFilter, setSelectedSymbolFilter] = useState<string>('all');
