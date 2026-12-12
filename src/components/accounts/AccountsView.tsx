@@ -40,6 +40,7 @@ export const AccountsView: React.FC = () => {
     clearCloudAuthError,
     registerWithUsernamePassword,
     signInWithUsernamePassword,
+    signOutCloud,
   } = useTrading();
 
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
@@ -322,6 +323,17 @@ export const AccountsView: React.FC = () => {
                   مولد كلمات المرور (OTP)
                 </button>
                 <div className="my-1 border-t border-[#2d313b]" />
+                {cloudUser && (
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void signOutCloud();
+                    }}
+                    className="w-full px-4 py-2.5 text-right text-[#3588e8] hover:bg-white/5 cursor-pointer"
+                  >
+                    تبديل / تسجيل خروج سحابي
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setMenuOpen(false);

@@ -114,6 +114,7 @@ interface TradingContextType {
   withdrawModalOpen: boolean;
   setWithdrawModalOpen: (open: boolean) => void;
   withdrawFromAccount: (amount: number, dateStr: string, timeStr: string) => void;
+  depositToAccount: (amount: number, dateStr: string, timeStr: string) => void;
   addHistoryDealModalOpen: boolean;
   setAddHistoryDealModalOpen: (open: boolean) => void;
   addCustomHistoryDeal: (params: {
@@ -1243,6 +1244,13 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
+      if (user && !user.providerData?.some((p) => p.providerId === 'password')) {
+        void signOut(auth);
+        setCloudUser(null);
+        setAuthReady(true);
+        setCloudSyncStatus('idle');
+        return;
+      }
       setCloudUser(user);
       setAuthReady(true);
       if (!user) {
@@ -2472,7 +2480,12 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
     }
   };
 
-  const withdrawFromAccount = (amount: number, dateStr: string, timeStr: string) => {
+  const adjustAccountBalance = (
+    operation: 'withdraw' | 'deposit',
+    amount: number,
+    dateStr: string,
+    timeStr: string
+  ) => {
     const cleanAmount = parseFloat(Math.abs(amount).toFixed(2));
     if (!cleanAmount || isNaN(cleanAmount) || cleanAmount <= 0) return;
 
@@ -2494,9 +2507,11 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
     }
 
     const formattedDateTime = `${normalizedDate} ${normalizedTime}`;
+    const signedAmount = operation === 'withdraw' ? -cleanAmount : cleanAmount;
+    const idPrefix = operation === 'withdraw' ? 'withdraw' : 'deposit';
 
-    const withdrawalDeal: Deal = {
-      id: `withdraw-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+    const balanceDeal: Deal = {
+      id: `${idPrefix}-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       ticket: Math.floor(10000000 + Math.random() * 89999999),
       symbol: 'Balance',
       type: 'deposit',
@@ -2505,7 +2520,7 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
       closePrice: 0,
       swap: 0,
       commission: 0,
-      profit: -cleanAmount,
+      profit: signedAmount,
       openTime: formattedDateTime,
       closeTime: formattedDateTime,
       status: 'FILLED',
@@ -2513,20 +2528,20 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
       comment: 'رصيد الحساب'
     };
 
-    const newBalance = parseFloat((activeAccount.balance - cleanAmount).toFixed(2));
+    const newBalance = parseFloat((activeAccount.balance + signedAmount).toFixed(2));
     setAccounts((prev) =>
       prev.map((a) => (a.id === activeAccount.id ? { ...a, balance: newBalance } : a))
     );
     setActiveAccountState((prev) => ({ ...prev, balance: newBalance }));
-    setHistoryDeals((prev) => [withdrawalDeal, ...prev]);
+    setHistoryDeals((prev) => [balanceDeal, ...prev]);
     setWithdrawModalOpen(false);
 
     if (cloudUser) {
       const uid = cloudUser.uid;
       const batch = writeBatch(db);
       batch.set(
-        doc(db, 'users', uid, 'historyDeals', sanitizeDocId(withdrawalDeal.id)),
-        toDealPayload(withdrawalDeal, uid)
+        doc(db, 'users', uid, 'historyDeals', sanitizeDocId(balanceDeal.id)),
+        toDealPayload(balanceDeal, uid)
       );
       batch.update(doc(db, 'users', uid, 'accounts', sanitizeDocId(activeAccount.id)), {
         balance: newBalance,
@@ -2534,6 +2549,14 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
       });
       batch.commit().catch((err) => handleFirestoreError(err, OperationType.WRITE, `users/${uid}/historyDeals`));
     }
+  };
+
+  const withdrawFromAccount = (amount: number, dateStr: string, timeStr: string) => {
+    adjustAccountBalance('withdraw', amount, dateStr, timeStr);
+  };
+
+  const depositToAccount = (amount: number, dateStr: string, timeStr: string) => {
+    adjustAccountBalance('deposit', amount, dateStr, timeStr);
   };
 
   const addCustomHistoryDeal = (params: {
@@ -2691,6 +2714,7 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
         withdrawModalOpen,
         setWithdrawModalOpen,
         withdrawFromAccount,
+        depositToAccount,
         addHistoryDealModalOpen,
         setAddHistoryDealModalOpen,
         addCustomHistoryDeal,
